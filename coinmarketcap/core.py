@@ -161,6 +161,11 @@ class Market(object):
         if self._debug_mode:
             print("Response Payload:\n" + json.dumps(response_json, indent=4))
 
+        if not isinstance(response_json, dict):
+            raise MalformedResponseError(
+                endpoint, "Expected a JSON object", response_object.text[:500]
+            )
+
         if "data" not in response_json:
             logging.warning(
                 "Response from %s missing 'data' key: %s",

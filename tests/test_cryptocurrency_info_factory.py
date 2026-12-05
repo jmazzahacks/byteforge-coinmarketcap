@@ -1,5 +1,6 @@
 from copy import deepcopy
 from dataclasses import asdict
+import json
 from typing import Any, Dict
 from unittest.mock import Mock
 
@@ -310,3 +311,74 @@ def test_http_errors_propagate_without_retry(offline_market: Market) -> None:
 def test_empty_response_map_retains_existing_contract(offline_market: Market) -> None:
     offline_market._request.return_value = {"data": {}}
     assert offline_market.cryptocurrency_info(ids=[1]) == {}
+
+
+@pytest.mark.parametrize("payload", [None, False, 0, 1.5, "data", [], ["data"]])
+def test_non_object_json_raises_sdk_error_through_http_client(payload: Any) -> None:
+    market = Market(api_key="offline-test-key")
+    market._session = Mock()
+    response = market._session.get.return_value
+    response.status_code = 200
+    response.text = json.dumps(payload)
+    response.json.return_value = payload
+
+    with pytest.raises(
+        MalformedResponseError, match="Expected a JSON object"
+    ) as caught:
+        market.cryptocurrency_info(ids=[1])
+
+    assert caught.value.endpoint == "v2/cryptocurrency/info"
+    assert caught.value.raw_body == response.text
+    market._session.get.assert_called_once()
+
+
+@pytest.mark.parametrize("invalid_entry", [None, "first", "second", "both"])
+@pytest.mark.parametrize("reverse_keys", [False, True])
+def test_duplicate_cmc_ids_never_overwrite_or_enter_partial_results(
+    usdc_payload: Dict[str, Any], invalid_entry: Any, reverse_keys: bool
+) -> None:
+    first = {"id": 1, "name": "One", "symbol": "ONE", "slug": "one"}
+    second = {**first, "name": "Conflicting"}
+    if invalid_entry in ("first", "both"):
+        del first["name"]
+    if invalid_entry in ("second", "both"):
+        del second["name"]
+    keys = ["01", "1"] if reverse_keys else ["1", "01"]
+    market = Market(api_key="offline-test-key")
+    market._session = Mock()
+    response = market._session.get.return_value
+    response.status_code = 200
+    response.json.return_value = {
+        "data": {keys[0]: first, "3408": usdc_payload, keys[1]: second}
+    }
+
+    with pytest.raises(CryptocurrencyInfoBatchError) as caught:
+        market.cryptocurrency_info(ids=[1, 3408])
+
+    result = caught.value.result
+    assert set(result.records) == {3408}
+    assert result.records[3408].contract_addresses[1].token_address == ETHEREUM_USDC
+    assert {failure.response_key for failure in result.errors} == {"1", "01"}
+    assert len(result.errors) == 2
+    assert all(failure.cmc_id == 1 for failure in result.errors)
+    assert all(failure.reason for failure in result.errors)
+    market._session.get.assert_called_once()
+
+
+def test_repeated_aliases_cannot_restore_an_ambiguous_record(
+    offline_market: Market,
+) -> None:
+    record = {"id": 1, "name": "One", "symbol": "ONE", "slug": "one"}
+    offline_market._request.return_value = {
+        "data": {"1": record, "01": record, "001": record}
+    }
+
+    with pytest.raises(CryptocurrencyInfoBatchError) as caught:
+        offline_market.cryptocurrency_info(ids=[1])
+
+    assert caught.value.result.records == {}
+    assert [failure.response_key for failure in caught.value.result.errors] == [
+        "1",
+        "01",
+        "001",
+    ]

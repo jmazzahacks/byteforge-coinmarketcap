@@ -113,6 +113,12 @@ raise `MalformedResponseError`; HTTP failures retain `ServerException`.
 Results describe records actually returned by CMC, not a completeness guarantee
 for requested IDs. A valid empty response map still returns an empty dict.
 
+Starting with 4.3.3, response keys that normalize to the same CMC ID (for
+example, `"1"` and `"01"`) fail all entries for that ID rather than selecting
+one to overwrite another. That ID is excluded from partial results, regardless
+of entry order. Non-object JSON responses raise `MalformedResponseError` from
+the HTTP client, including JSON `null`, numbers, and booleans.
+
 For local validation without live API calls, run
 `source bin/activate && python -m pytest -q tests --offline`.
 This skips live tests even when `.env` contains a key and blocks socket

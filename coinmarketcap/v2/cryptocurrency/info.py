@@ -25,10 +25,22 @@ def _parse_response(response: Any) -> Dict[int, CryptocurrencyInfo]:
             "v2/cryptocurrency/info", "Expected a cryptocurrency map in 'data'"
         )
     result = CryptocurrencyInfoBatchResult()
+    seen_ids: Dict[int, str] = {}
     for key, token_data in raw_data.items():
         cmc_id = None
         try:
             cmc_id = _cmc_id(key)
+            if cmc_id in seen_ids:
+                reason = "Multiple response keys identify the same CMC ID"
+                if cmc_id in result.records:
+                    del result.records[cmc_id]
+                    result.errors.append(
+                        CryptocurrencyInfoRecordError(
+                            response_key=seen_ids[cmc_id], cmc_id=cmc_id, reason=reason
+                        )
+                    )
+                raise ValueError(reason)
+            seen_ids[cmc_id] = str(key)
             info = CryptocurrencyInfoFactory.from_dict(token_data)
             if info.id != cmc_id:
                 raise ValueError("Record ID does not match response key")
