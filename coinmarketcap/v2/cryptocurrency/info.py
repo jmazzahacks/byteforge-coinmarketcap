@@ -1,11 +1,52 @@
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional, Protocol
 
 from crypto_commons.types.cryptocurrency_info import CryptocurrencyInfo
-from coinmarketcap.types.cryptocurrency_info_factory import CryptocurrencyInfoFactory
+from coinmarketcap.errors import CryptocurrencyInfoBatchError, MalformedResponseError
+from coinmarketcap.types.cryptocurrency_info_batch import (
+    CryptocurrencyInfoBatchResult,
+    CryptocurrencyInfoRecordError,
+)
+from coinmarketcap.types.cryptocurrency_info_factory import (
+    CryptocurrencyInfoFactory,
+    _cmc_id,
+)
+
+
+class _MetadataMarket(Protocol):
+    def _request(
+        self, endpoint: str, *, params: Dict[str, str], no_cache: bool
+    ) -> Any: ...
+
+
+def _parse_response(response: Any) -> Dict[int, CryptocurrencyInfo]:
+    raw_data = response.get("data") if isinstance(response, dict) else None
+    if not isinstance(raw_data, dict):
+        raise MalformedResponseError(
+            "v2/cryptocurrency/info", "Expected a cryptocurrency map in 'data'"
+        )
+    result = CryptocurrencyInfoBatchResult()
+    for key, token_data in raw_data.items():
+        cmc_id = None
+        try:
+            cmc_id = _cmc_id(key)
+            info = CryptocurrencyInfoFactory.from_dict(token_data)
+            if info.id != cmc_id:
+                raise ValueError("Record ID does not match response key")
+        except (KeyError, TypeError, ValueError, OverflowError) as exc:
+            result.errors.append(
+                CryptocurrencyInfoRecordError(
+                    response_key=str(key), cmc_id=cmc_id, reason=str(exc)
+                )
+            )
+        else:
+            result.records[cmc_id] = info
+    if result.errors:
+        raise CryptocurrencyInfoBatchError(result)
+    return result.records
 
 
 def _cryptocurrency_info(
-    market,
+    market: _MetadataMarket,
     ids: Optional[List[int]] = None,
     slugs: Optional[List[str]] = None,
     aux: Optional[List[str]] = None,
@@ -22,6 +63,12 @@ def _cryptocurrency_info(
     Exactly one of (ids, slugs) must be provided. Batches up to 100 items
     per request — caller chunks if more are needed. Both query modes
     return data keyed by CMC ID.
+
+    Invalid records raise CryptocurrencyInfoBatchError after parsing the entire
+    map. Its result.records contains valid records, and result.errors identifies
+    failed entries by response_key and cmc_id (None for invalid map keys).
+    Missing/null/blank primary addresses yield platform=None. Malformed per-chain
+    contracts fail that record; they never become an authoritative empty list.
 
     Note: CMC's endpoint also accepts symbol= and address= query modes,
     but their response shapes differ (symbol returns lists because of
@@ -45,10 +92,4 @@ def _cryptocurrency_info(
         params["aux"] = ",".join(aux)
 
     response = market._request("v2/cryptocurrency/info", params=params, no_cache=True)
-    raw_data = response.get("data", {})
-
-    result: Dict[int, CryptocurrencyInfo] = {}
-    for cmc_id_str, token_data in raw_data.items():
-        info = CryptocurrencyInfoFactory.from_dict(token_data)
-        result[int(cmc_id_str)] = info
-    return result
+    return _parse_response(response)

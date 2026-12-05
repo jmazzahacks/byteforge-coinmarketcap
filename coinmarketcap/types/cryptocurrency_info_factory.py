@@ -1,4 +1,4 @@
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 from dateutil import parser
 
 from crypto_commons.types.cryptocurrency_info import CryptocurrencyInfo
@@ -12,55 +12,89 @@ def _iso_to_unix(value: Optional[str]) -> Optional[int]:
     return int(parser.parse(value).timestamp())
 
 
+def _cmc_id(value: Any) -> int:
+    if isinstance(value, str) and value.isascii() and value.isdecimal():
+        value = int(value)
+    if type(value) is not int or value <= 0:
+        raise ValueError("CMC ID must be a positive integer")
+    return value
+
+
+def _platform(data: Any, address: Any) -> CryptocurrencyPlatform:
+    if not isinstance(data, dict):
+        raise ValueError("Platform identity must be an object")
+    if not isinstance(address, str) or not address.strip():
+        raise ValueError("Contract address must be a nonempty string")
+    for field in ("name", "symbol", "slug"):
+        if not isinstance(data.get(field), str) or not data[field].strip():
+            raise ValueError(f"Platform {field} must be a nonempty string")
+    return CryptocurrencyPlatform(
+        id=_cmc_id(data["id"]),
+        name=data["name"],
+        symbol=data["symbol"],
+        slug=data["slug"],
+        token_address=address,
+    )
+
+
+def _primary_platform(data: Any) -> Optional[CryptocurrencyPlatform]:
+    if data is None:
+        return None
+    if not isinstance(data, dict):
+        raise ValueError("Primary platform must be an object or null")
+    address = data.get("token_address")
+    # The shared model requires an address; never invent one from another chain.
+    if address is None or (isinstance(address, str) and not address.strip()):
+        return None
+    return _platform(data, address)
+
+
+def _contract_addresses(data: Any) -> List[CryptocurrencyPlatform]:
+    if data is None:
+        return []
+    if not isinstance(data, list):
+        raise ValueError("contract_address must be a list or null")
+    contracts = []
+    for entry in data:
+        if not isinstance(entry, dict) or not isinstance(entry.get("platform"), dict):
+            raise ValueError(
+                "Each contract_address entry must contain a platform object"
+            )
+        # Use CMC coin identity, not the platform display name or EVM chain ID.
+        contracts.append(
+            _platform(entry["platform"]["coin"], entry["contract_address"])
+        )
+    return contracts
+
+
+def _urls(data: Any) -> Optional[CryptocurrencyUrls]:
+    if data is None:
+        return None
+    if not isinstance(data, dict):
+        raise ValueError("urls must be an object or null")
+    return CryptocurrencyUrls(
+        website=data.get("website") or [],
+        technical_doc=data.get("technical_doc") or [],
+        explorer=data.get("explorer") or [],
+        source_code=data.get("source_code") or [],
+        message_board=data.get("message_board") or [],
+        chat=data.get("chat") or [],
+        announcement=data.get("announcement") or [],
+        reddit=data.get("reddit") or [],
+        twitter=data.get("twitter") or [],
+        facebook=data.get("facebook") or [],
+    )
+
+
 class CryptocurrencyInfoFactory:
     """Builds CryptocurrencyInfo dataclasses from raw CMC API payloads."""
 
     @staticmethod
     def from_dict(data: Dict[str, Any]) -> CryptocurrencyInfo:
-        platform = None
-        platform_data = data.get("platform")
-        if platform_data is not None:
-            platform = CryptocurrencyPlatform(
-                id=int(platform_data["id"]),
-                name=platform_data["name"],
-                symbol=platform_data["symbol"],
-                slug=platform_data["slug"],
-                token_address=platform_data["token_address"],
-            )
-
-        contract_addresses = []
-        for entry in data.get("contract_address") or []:
-            # Use CMC's coin identity, including coin.name rather than the
-            # platform display name. These IDs are CMC IDs, not EVM chain IDs.
-            coin = entry["platform"]["coin"]
-            contract_addresses.append(
-                CryptocurrencyPlatform(
-                    id=int(coin["id"]),
-                    name=coin["name"],
-                    symbol=coin["symbol"],
-                    slug=coin["slug"],
-                    token_address=entry["contract_address"],
-                )
-            )
-
-        urls = None
-        urls_data = data.get("urls")
-        if urls_data is not None:
-            urls = CryptocurrencyUrls(
-                website=urls_data.get("website") or [],
-                technical_doc=urls_data.get("technical_doc") or [],
-                explorer=urls_data.get("explorer") or [],
-                source_code=urls_data.get("source_code") or [],
-                message_board=urls_data.get("message_board") or [],
-                chat=urls_data.get("chat") or [],
-                announcement=urls_data.get("announcement") or [],
-                reddit=urls_data.get("reddit") or [],
-                twitter=urls_data.get("twitter") or [],
-                facebook=urls_data.get("facebook") or [],
-            )
-
+        if not isinstance(data, dict):
+            raise ValueError("Cryptocurrency metadata must be an object")
         return CryptocurrencyInfo(
-            id=int(data["id"]),
+            id=_cmc_id(data["id"]),
             name=data["name"],
             symbol=data["symbol"],
             slug=data["slug"],
@@ -71,7 +105,7 @@ class CryptocurrencyInfoFactory:
             date_launched=_iso_to_unix(data.get("date_launched")),
             notice=data.get("notice"),
             tags=data.get("tags") or [],
-            platform=platform,
-            urls=urls,
-            contract_addresses=contract_addresses,
+            platform=_primary_platform(data.get("platform")),
+            urls=_urls(data.get("urls")),
+            contract_addresses=_contract_addresses(data.get("contract_address")),
         )

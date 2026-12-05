@@ -76,6 +76,48 @@ tokens it can refer to a different deployment, so select the desired chain
 explicitly from `contract_addresses`. The list's order does not express a
 preferred chain.
 
+Starting with 4.3.2, a missing, null, empty, or whitespace-only primary
+`platform.token_address` produces `platform=None`. Valid `contract_addresses`
+remain available; the SDK does not guess a replacement primary chain. Other
+invalid primary-address types and malformed per-chain entries fail that record.
+Missing/null contract arrays still mean unavailable data (an empty list), not
+proof that a token has no deployments. Invalid arrays, including false, zero,
+strings, and objects, are errors rather than empty lists.
+
+Successful calls still return a dict keyed by CMC ID. If a record cannot be
+parsed, the SDK finishes parsing the batch and raises
+`CryptocurrencyInfoBatchError` (a subclass of `MalformedResponseError`). Consumers
+can opt into partial results:
+
+```python
+from coinmarketcap import CryptocurrencyInfoBatchError
+
+try:
+    metadata = coinmarketcap.cryptocurrency_info(ids=[1, 3408])
+except CryptocurrencyInfoBatchError as error:
+    metadata = error.result.records  # Only successfully parsed records.
+    for failure in error.result.errors:
+        print(failure.cmc_id, failure.response_key, failure.reason)
+        # Preserve existing stored metadata for this failed entry.
+```
+
+`error.result` is a `CryptocurrencyInfoBatchResult` with `records` and `errors`.
+Each `CryptocurrencyInfoRecordError` has a `response_key`, an integer `cmc_id`
+(or `None` when the response key is invalid), and a diagnostic `reason` string.
+These types and the exception are exported from `coinmarketcap`. A failed
+record is absent from `records`, including when only one of its deployments
+is malformed; its partial contract list must not overwrite stored contracts.
+If every record fails, the exception still raises with an empty `records` map.
+The SDK does not retry or make extra API calls. Missing/invalid response maps
+raise `MalformedResponseError`; HTTP failures retain `ServerException`.
+Results describe records actually returned by CMC, not a completeness guarantee
+for requested IDs. A valid empty response map still returns an empty dict.
+
+For local validation without live API calls, run
+`source bin/activate && python -m pytest -q tests --offline`.
+This skips live tests even when `.env` contains a key and blocks socket
+connections in all remaining tests.
+
 ## Usage: API listings_latest
 
 Get the top 5 token states by market cap (A TokenState is a snapshot of a token at a certain point of time, for listings_latest, that time will always be "now")

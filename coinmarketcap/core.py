@@ -9,6 +9,7 @@ from typing import Optional, List, Dict, Union
 
 from requests_ratelimiter import LimiterAdapter
 
+from .errors import MalformedResponseError
 from .v1.cryptocurrency.map import ListingStatus
 from crypto_commons.types.token_state import TokenState
 from crypto_commons.types.token_info import TokenInfo
@@ -39,13 +40,6 @@ class ServerException(Exception):
         self.status_code = status_code
         self.message = message
         super().__init__(f"Server returned {status_code} - {message}")
-
-
-class MalformedResponseError(Exception):
-    def __init__(self, endpoint: str, message: str, raw_body: str = ""):
-        self.endpoint = endpoint
-        self.raw_body = raw_body
-        super().__init__(f"Malformed response from {endpoint}: {message}")
 
 
 class Market(object):
@@ -363,6 +357,11 @@ class Market(object):
         (ids, slugs) must be provided; both batch up to 100 items per call.
         contract_addresses contains all deployments returned by CMC; select
         the desired chain explicitly. platform retains CMC's original value.
+
+        A missing/null/blank primary token address yields platform=None.
+        Invalid records raise CryptocurrencyInfoBatchError with valid records
+        in result.records and per-record failures in result.errors. Missing or
+        invalid response maps raise MalformedResponseError.
 
         See _cryptocurrency_info for full docs.
         """

@@ -16,6 +16,11 @@ except PackageNotFoundError:
 from .core import Market
 from .core import ServerException
 from .core import MalformedResponseError
+from .errors import CryptocurrencyInfoBatchError
+from .types.cryptocurrency_info_batch import (
+    CryptocurrencyInfoBatchResult,
+    CryptocurrencyInfoRecordError,
+)
 from .core import SortOption
 from .core import SortDir
 from .core import FilterOptions
